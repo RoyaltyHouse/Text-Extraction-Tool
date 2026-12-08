@@ -83,16 +83,26 @@ def _apply_coords(node, line_index):
         for child in node.values() if isinstance(node, dict) else node:
             _apply_coords(child, line_index)
 
-def _reconcile_signatures(blocks, gpt_signatures):
-    # Blocks decide the count, signed verdict and lines; the model's labels (name, role, ...) pass through in block order.
-    labels = gpt_signatures if isinstance(gpt_signatures, list) else []
+def _reconcile_signatures(blocks, gpt_signatures, line_index):
+    # Every block is one signer and decides signed and lines; the model's labels (name, role, ...) pass through.
+    entries = [e if isinstance(e, dict) else {} for e in (gpt_signatures if isinstance(gpt_signatures, list) else [])]
+    numbered = any("block" in e for e in entries)
+    # Instructions without block numbers return one entry per block, in block order. First claim on a block wins.
+    claims = ({int(e["block"]): e for e in reversed(entries) if str(e.get("block")).isdigit()} if numbered
+              else dict(enumerate(entries, 1)))
     out = []
-    for i, block in enumerate(b for b in blocks if not b["excluded"]):
-        entry = labels[i] if i < len(labels) and isinstance(labels[i], dict) else {}
+    for n, block in enumerate((b for b in blocks if not b["excluded"]), 1):
+        entry = claims.get(n, {})
         label = entry.get("value")
         lo, hi = block["line_range"]
-        out.append({**entry, "value": label.strip() if isinstance(label, str) and label.strip() else f"Party {i + 1}",
-                    "signed": block["signed"], "lines": list(range(lo, hi + 1)) if lo is not None else []})
+        out.append({**entry, "value": label.strip() if isinstance(label, str) and label.strip() else f"Party {n}",
+                    "block": n, "signed": block["signed"], "lines": list(range(lo, hi + 1)) if lo is not None else []})
+    for e in (entries if numbered else []):
+        name = e["value"].strip() if isinstance(e.get("value"), str) else ""
+        cited = _norm(" ".join(line_index[ln]["text"] for ln in _line_nums(e.get("lines")) if ln in line_index))
+        # A required signer with no signature line must be named on the lines it cites, and listed only once.
+        if e.get("block") is None and name and _norm(name) in cited and _norm(name) not in {_norm(s["value"]) for s in out}:
+            out.append({**e, "value": name, "block": None, "signed": False})
     return out
 
 def _derive_execution_status(signatures):
@@ -133,7 +143,7 @@ def extract_field_information(line_index, annotations=(), deadline=None, instruc
         print(f"[ERROR] Failed to parse GPT response as JSON: {e}. Raw content (first 500 chars): {content[:500]}")
         return {"error": f"Failed to parse extraction results: {e}"}
 
-    signatures = fields["signatures"] = _reconcile_signatures(blocks, fields.get("signatures"))
+    signatures = fields["signatures"] = _reconcile_signatures(blocks, fields.get("signatures"), line_index)
     fields["Execution Status"] = {"value": _derive_execution_status(signatures),
                                   "lines": next((s["lines"][:1] for s in signatures if s["lines"]), [])}
     try:

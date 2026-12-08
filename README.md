@@ -9,7 +9,7 @@ The parser doesn't decide what to extract. The caller sends the document-specifi
 1. **OCR**: Textract (FORMS + SIGNATURES) returns numbered lines with word boxes, plus detected signatures and form key/value pairs, each pinned to its nearest line (`extractor.py`).
 2. **Signature blocks**: signature-related annotations are clustered by position into one block per signing party (`signature_blocks.py`). A block counts as signed only when Textract detected a signature in it. Blocks on DocuSign audit pages, or on pages containing any phrase in the caller's `exclude_signature_pages`, are excluded.
 3. **Extraction**: the caller's instructions are followed by the numbered contract text and the signature blocks (`prompt.py`). The model returns the requested fields, each with the line numbers it read the value from.
-4. **Reconciliation**: the blocks decide how many parties there are and whether each signed. The model only names them. Execution Status (`FX` fully / `PX` partially / `NX` not executed) is computed from the blocks.
+4. **Reconciliation**: every block is a signer, and the block decides whether they signed. The model names each block by its number and can add a required signer who has no signature line; that signer counts as not signed, and only if their name is on the lines the model cites. Execution Status (`FX` fully / `PX` partially / `NX` not executed) is computed over the whole list.
 5. **Coordinates**: each value is matched to the words on its cited lines. If that fails, the search widens by two lines; if that also fails, the cited lines are highlighted whole. The matched words are merged into one box per line (`gpt_extractor.py`).
 
 ## API
@@ -37,8 +37,9 @@ The parser doesn't decide what to extract. The caller sends the document-specifi
 {
   "Effective Date": {"value": "July 16, 2026", "lines": [3], "page_number": 1,
                      "coords": [{"Left": 0.52, "Top": 0.11, "Width": 0.12, "Height": 0.01}]},
-  "signatures": [{"value": "Kings From Queens, LLC", "role": "client", "signed": true, "lines": [120, 121], "page_number": 6, "coords": [...]}],
-  "Execution Status": {"value": "FX", "lines": [120], "page_number": 6, "coords": [...]},
+  "signatures": [{"value": "Kings From Queens, LLC", "role": "client", "block": 1, "signed": true, "lines": [120, 121], "page_number": 6, "coords": [...]},
+                 {"value": "Royalty House, Inc.", "role": "platform", "block": null, "signed": false, "lines": [2], "page_number": 1, "coords": [...]}],
+  "Execution Status": {"value": "PX", "lines": [120], "page_number": 6, "coords": [...]},
   "Advance Mapping": {"structure": "aggregate", "aggregate_total": "$10,000", "entries": [...], "lines": [...]},
   "producers": [{"producer_name": "...", "Client Party": {...}, "Producer Royalty Points": [{...}], ...}],
   "songs": [{"song_title": "...", "is_rate_explicit": true, "advance_scope": "agreement", ...}]
@@ -53,7 +54,7 @@ The parser doesn't decide what to extract. The caller sends the document-specifi
 RoyaltyHouse keeps one instructions file per document type (`resources/prompts/` in that repo) and sends it as `instructions`. The instructions must:
 
 - ask for each value verbatim, with `"lines"` as the integer line numbers it appears on (highlighting depends on it);
-- include a `signatures` array with one entry per DETECTED SIGNATURE BLOCK, in order. The blocks decide `signed` and `lines`, and `Execution Status` is computed from them. The entry's name and any other keys the instructions ask for (e.g. `role`) are passed through.
+- include a `signatures` array with one entry per required signer, each with `"block"`: the number of its DETECTED SIGNATURE BLOCK, or `null` when it has no signature line (then `"lines"` must cite where its name appears). The blocks decide `signed` and `lines`; a block no entry claims is still listed (as "Party N" if unnamed), and the first entry to claim a block wins. `Execution Status` is computed from the whole list. The entry's name and any other keys the instructions ask for (e.g. `role`) are passed through. Entries with no `"block"` key at all are read the old way: one per block, in block order.
 
 A request without `instructions` is rejected with `400`.
 

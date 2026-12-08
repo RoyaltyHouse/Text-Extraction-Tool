@@ -12,8 +12,7 @@ def _signature_blocks(blocks):
     if not active:
         return "\nDETECTED SIGNATURE BLOCKS: none found.\n"
     signed = sum(b["signed"] for b in active)
-    parts = ["", f"DETECTED SIGNATURE BLOCKS ({len(active)} total — {signed} signed, {len(active) - signed} unsigned). "
-                 "Emit one entry in `signatures` per block below, in the order shown.", ""]
+    parts = ["", f"DETECTED SIGNATURE BLOCKS ({len(active)} total — {signed} signed, {len(active) - signed} unsigned):", ""]
     for i, b in enumerate(active, 1):
         lo, hi = b["line_range"]
         loc = "" if lo is None else f"  L{lo}" if lo == hi else f"  L{lo}-L{hi}"

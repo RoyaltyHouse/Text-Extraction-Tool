@@ -51,7 +51,7 @@ _LOD_PAGES = ("soundexchange", "letter of direction", "lod")
 def _run(name, line_index, annotations, gpt_sigs,
          expected_status, expected_count, expected_signed_count, exclude=()):
     blocks = cluster_signature_blocks(annotations, line_index, exclude)
-    sigs = _reconcile_signatures(blocks, gpt_sigs)
+    sigs = _reconcile_signatures(blocks, gpt_sigs, line_index)
     status = _derive_execution_status(sigs)
     actual_signed = sum(1 for s in sigs if s["signed"])
     assert status == expected_status, (
@@ -63,6 +63,7 @@ def _run(name, line_index, annotations, gpt_sigs,
     assert actual_signed == expected_signed_count, (
         f"{name}: signed={actual_signed} (expected {expected_signed_count})\n"
         f"  sigs={sigs}")
+    return sigs
 
 
 def test_px_bug_one_signed_one_blank():
@@ -157,8 +158,48 @@ def test_model_labels_pass_through():
         {"type": "signature",  "page": 8, "confidence": 98.5,                   "near_line": 101, "left": 0.15, "top": 0.63},
     ]
     sigs = _reconcile_signatures(cluster_signature_blocks(ann, li),
-                                 [{"value": " John Smith ", "role": "client", "signed": False, "lines": [999]}])
-    assert sigs == [{"value": "John Smith", "role": "client", "signed": True, "lines": [101]}], sigs
+                                 [{"value": " John Smith ", "role": "client", "signed": False, "lines": [999]}], li)
+    assert sigs == [{"value": "John Smith", "role": "client", "block": 1, "signed": True, "lines": [101]}], sigs
+
+
+# ── Required signers matched to blocks by number ─────────────────────────
+
+# Block 1 (John Smith) is signed, block 2 is blank; line 5 names every party in the opening paragraph.
+_NUMBERED_LI = {5:   {"page": 1, "text": "between Royalty House, Inc. and John Smith p/k/a JS and Jane Doe", "words": []},
+                101: {"page": 8, "text": "P", "words": []}}
+_NUMBERED_ANN = [
+    {"type": "form_field", "page": 8, "key": "By:", "value": "John Smith", "near_line": 101, "left": 0.15, "top": 0.62},
+    {"type": "signature",  "page": 8, "confidence": 98.5,                   "near_line": 101, "left": 0.15, "top": 0.63},
+    {"type": "form_field", "page": 8, "key": "By:", "value": "",           "near_line": 101, "left": 0.55, "top": 0.62},
+]
+
+
+def test_required_signer_without_signature_line_is_unsigned():
+    """A party the contract names but no block was found for joins the list unsigned and turns FX into PX."""
+    sigs = _run("no_line_signer", _NUMBERED_LI, _NUMBERED_ANN[:2], [
+        {"value": "John Smith", "role": "client", "block": 1, "lines": [101]},
+        {"value": "Royalty House, Inc.", "role": "platform", "block": None, "signed": True, "lines": [5]},
+    ], expected_status="PX", expected_count=2, expected_signed_count=1)
+    assert sigs[1] == {"value": "Royalty House, Inc.", "role": "platform", "block": None, "signed": False, "lines": [5]}, sigs
+
+
+def test_blocks_are_matched_by_number_and_unclaimed_blocks_kept():
+    """The model may list signers in any order; a block nobody claims is still a signer."""
+    sigs = _run("numbered_out_of_order", _NUMBERED_LI, _NUMBERED_ANN, [
+        {"value": "Jane Doe", "block": "2", "lines": [101]},
+        {"value": "Impostor", "block": 2, "lines": [101]},
+    ], expected_status="PX", expected_count=2, expected_signed_count=1)
+    assert [(s["value"], s["block"], s["signed"]) for s in sigs] == [("Party 1", 1, True), ("Jane Doe", 2, False)], sigs
+
+
+def test_signer_without_line_must_be_named_on_its_cited_lines():
+    """Invented, uncited and duplicate no-line signers are dropped, so the stage stays FX."""
+    _run("no_line_guards", _NUMBERED_LI, _NUMBERED_ANN[:2], [
+        {"value": "John Smith", "block": 1, "lines": [101]},
+        {"value": "Phantom Label", "block": None, "lines": [5]},
+        {"value": "Jane Doe", "block": None, "lines": []},
+        {"value": "john smith", "block": None, "lines": [5]},
+    ], expected_status="FX", expected_count=1, expected_signed_count=1)
 
 
 def test_nx_gpt_hallucinates_signature():
