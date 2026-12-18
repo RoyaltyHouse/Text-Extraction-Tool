@@ -54,7 +54,8 @@ def uploads():
         name = file.filename.lower()
         if name.endswith(".pdf"):
             preview = extract_field_information(*textract_lines(upload(file.filename, file.read())), instructions=instructions,
-                                                exclude_signature_pages=request.form.getlist("exclude_signature_pages"))
+                                                exclude_signature_pages=request.form.getlist("exclude_signature_pages"),
+                                                signature_forms=json.loads(request.form.get("signature_forms") or "{}"))
             results.append({"file": file.filename, **ids, "preview": preview})
         elif name.endswith((".doc", ".docx")):
             results.append({"file": file.filename, "error": "Currently, only PDF files are supported. Word document support is coming soon."})
@@ -96,7 +97,7 @@ def presigned_upload_url():
     return jsonify({"upload_url": upload_url, "s3_key": s3_key}), 200
 
 def _run_extraction(job_id, s3_key=None, url=None, artist_id=None, original_document_id=None, instructions=None,
-                    exclude_signature_pages=(), deadline=None):
+                    exclude_signature_pages=(), signature_forms=None, deadline=None):
     try:
         job_store.update_job(job_id, status="processing")
         if s3_key:
@@ -116,7 +117,7 @@ def _run_extraction(job_id, s3_key=None, url=None, artist_id=None, original_docu
             raise ValueError(error)
 
         preview = extract_field_information(*textract_lines(s3_key or upload(filename, resp.content)), deadline, instructions,
-                                            exclude_signature_pages)
+                                            exclude_signature_pages, signature_forms)
         job_store.update_job(job_id, status="done", result={
             "file": filename, "artist_id": artist_id, "original_document_id": original_document_id, "preview": preview,
         })
@@ -142,6 +143,7 @@ def extract_from_url():
         "original_document_id": request.args.get("original_document_id"),
         "instructions": data.get("instructions"),
         "exclude_signature_pages": data.get("exclude_signature_pages") or [],
+        "signature_forms": data.get("signature_forms") or {},
     }).encode())
     return jsonify({"job_id": job_id, "status": "pending"}), 202
 

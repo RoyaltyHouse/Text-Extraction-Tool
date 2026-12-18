@@ -16,7 +16,8 @@ def _signature_blocks(blocks):
     for i, b in enumerate(active, 1):
         lo, hi = b["line_range"]
         loc = "" if lo is None else f"  L{lo}" if lo == hi else f"  L{lo}-L{hi}"
-        parts.append(f"[{i}] page {b['page']}  x={b['x']}{loc}  | verdict: {'SIGNED' if b['signed'] else 'UNSIGNED'}")
+        form = f"  | form: {b['form']}" if b["form"] else ""
+        parts.append(f"[{i}] page {b['page']}  x={b['x']}{loc}  | verdict: {'SIGNED' if b['signed'] else 'UNSIGNED'}{form}")
         for f in b["fields"]:
             value = f'"{f["value"]}"' if f["value"] else "[BLANK]"
             parts.append(f"    {'*' if f['is_signed_signal'] else ' '} {f['key']:<10} {value}")

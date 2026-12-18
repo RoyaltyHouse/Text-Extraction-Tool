@@ -96,21 +96,23 @@ def _reconcile_signatures(blocks, gpt_signatures, line_index):
         label = entry.get("value")
         lo, hi = block["line_range"]
         out.append({**entry, "value": label.strip() if isinstance(label, str) and label.strip() else f"Party {n}",
-                    "block": n, "signed": block["signed"], "lines": list(range(lo, hi + 1)) if lo is not None else []})
+                    "block": n, "form": block["form"], "signed": block["signed"], "lines": list(range(lo, hi + 1)) if lo is not None else []})
     for e in (entries if numbered else []):
         name = e["value"].strip() if isinstance(e.get("value"), str) else ""
         cited = _norm(" ".join(line_index[ln]["text"] for ln in _line_nums(e.get("lines")) if ln in line_index))
         # A required signer with no signature line must be named on the lines it cites, and listed only once.
         if e.get("block") is None and name and _norm(name) in cited and _norm(name) not in {_norm(s["value"]) for s in out}:
-            out.append({**e, "value": name, "block": None, "signed": False})
+            out.append({**e, "value": name, "block": None, "form": None, "signed": False})
     return out
 
 def _derive_execution_status(signatures):
-    signed = sum(s["signed"] for s in signatures)
-    return "NX" if not signed else "FX" if signed == len(signatures) else "PX"
+    # Signers on an attached form (e.g. a SoundExchange LOD) aren't parties to the agreement itself.
+    signed = [s["signed"] for s in signatures if not s.get("form")]
+    return "NX" if not any(signed) else "FX" if all(signed) else "PX"
 
-def extract_field_information(line_index, annotations=(), deadline=None, instructions=None, exclude_signature_pages=()):
-    blocks = cluster_signature_blocks(annotations, line_index, exclude_signature_pages)
+def extract_field_information(line_index, annotations=(), deadline=None, instructions=None, exclude_signature_pages=(),
+                              signature_forms=None):
+    blocks = cluster_signature_blocks(annotations, line_index, exclude_signature_pages, signature_forms)
     for i, b in enumerate(blocks, 1):
         tag = "EXCLUDED" if b["excluded"] else "SIGNED" if b["signed"] else "UNSIGNED"
         fields = ", ".join(f'{f["key"]}={f["value"]!r}' for f in b["fields"]) or "(no form fields)"

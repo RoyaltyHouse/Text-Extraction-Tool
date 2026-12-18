@@ -46,11 +46,12 @@ def test_classifier_filters_unrelated():
 # ── End-to-end scenarios ──────────────────────────────────────────────────
 
 _LOD_PAGES = ("soundexchange", "letter of direction", "lod")
+_FORMS = {"SoundExchange Form – Letter of Direction": ["soundexchange"]}
 
 
 def _run(name, line_index, annotations, gpt_sigs,
-         expected_status, expected_count, expected_signed_count, exclude=()):
-    blocks = cluster_signature_blocks(annotations, line_index, exclude)
+         expected_status, expected_count, expected_signed_count, exclude=(), forms=None):
+    blocks = cluster_signature_blocks(annotations, line_index, exclude, forms)
     sigs = _reconcile_signatures(blocks, gpt_sigs, line_index)
     status = _derive_execution_status(sigs)
     actual_signed = sum(1 for s in sigs if s["signed"])
@@ -150,6 +151,24 @@ def test_lod_blocks_kept_without_caller_exclusion():
     _run("lod_kept", li, ann, [], expected_status="FX", expected_count=1, expected_signed_count=1)
 
 
+def test_form_blocks_listed_but_not_counted():
+    """An attached SoundExchange LOD's blocks are kept under their form and left out of FX/PX/NX; other LODs and audit pages stay excluded."""
+    li = {101: {"page": 8,  "text": "P", "words": []},
+          120: {"page": 9,  "text": "SOUNDEXCHANGE LETTER OF DIRECTION (LOD)", "words": []},
+          140: {"page": 10, "text": "Form Producer Letter of Direction", "words": []},
+          160: {"page": 11, "text": "Final Audit Report SoundExchange LOD.pdf", "words": []}}
+    ann = [
+        {"type": "form_field", "page": 8,  "key": "By:", "value": "John Smith", "near_line": 101, "left": 0.15, "top": 0.62},
+        {"type": "signature",  "page": 8,  "confidence": 98.5,                   "near_line": 101, "left": 0.15, "top": 0.63},
+        {"type": "form_field", "page": 9,  "key": "By:", "value": "",           "near_line": 120, "left": 0.15, "top": 0.50},
+        {"type": "form_field", "page": 10, "key": "By:", "value": "",           "near_line": 140, "left": 0.15, "top": 0.50},
+        {"type": "form_field", "page": 11, "key": "By:", "value": "Creator",    "near_line": 160, "left": 0.15, "top": 0.50},
+    ]
+    sigs = _run("form_blocks", li, ann, [{"value": "P", "block": 1}, {"value": "John Smith", "block": 2}],
+                expected_status="FX", expected_count=2, expected_signed_count=1, exclude=_LOD_PAGES, forms=_FORMS)
+    assert [s["form"] for s in sigs] == [None, "SoundExchange Form – Letter of Direction"], sigs
+
+
 def test_model_labels_pass_through():
     """Extra keys the instructions ask for (e.g. role) survive; signed and lines stay the block's."""
     li = {101: {"page": 8, "text": "P", "words": []}}
@@ -159,7 +178,7 @@ def test_model_labels_pass_through():
     ]
     sigs = _reconcile_signatures(cluster_signature_blocks(ann, li),
                                  [{"value": " John Smith ", "role": "client", "signed": False, "lines": [999]}], li)
-    assert sigs == [{"value": "John Smith", "role": "client", "block": 1, "signed": True, "lines": [101]}], sigs
+    assert sigs == [{"value": "John Smith", "role": "client", "block": 1, "form": None, "signed": True, "lines": [101]}], sigs
 
 
 # ── Required signers matched to blocks by number ─────────────────────────
@@ -180,7 +199,7 @@ def test_required_signer_without_signature_line_is_unsigned():
         {"value": "John Smith", "role": "client", "block": 1, "lines": [101]},
         {"value": "Royalty House, Inc.", "role": "platform", "block": None, "signed": True, "lines": [5]},
     ], expected_status="PX", expected_count=2, expected_signed_count=1)
-    assert sigs[1] == {"value": "Royalty House, Inc.", "role": "platform", "block": None, "signed": False, "lines": [5]}, sigs
+    assert sigs[1] == {"value": "Royalty House, Inc.", "role": "platform", "block": None, "form": None, "signed": False, "lines": [5]}, sigs
 
 
 def test_blocks_are_matched_by_number_and_unclaimed_blocks_kept():

@@ -20,7 +20,10 @@ def _chain_cluster(items, axis, gap):
             groups.append([item])
     return groups
 
-def _build_block(cluster, excluded):
+def _phrase_re(phrases):
+    return re.compile(rf"\b({'|'.join(map(re.escape, phrases))})\b", re.IGNORECASE)
+
+def _build_block(cluster, excluded, form):
     fields = [{"key": c["key"], "value": c["value"], "is_signed_signal": c["kind"] == "signed_signal"}
               for c in cluster if c["kind"] != "signature"]
     # Only a Textract SIGNATURE counts: typed names under blank signature lines come back as filled values.
@@ -36,12 +39,14 @@ def _build_block(cluster, excluded):
         "fields": fields,
         "signed": signed,
         "excluded": excluded,
+        "form": form,
     }
 
 
-def cluster_signature_blocks(annotations, line_index, exclude_pages=()):
+def cluster_signature_blocks(annotations, line_index, exclude_pages=(), forms=None):
     # DocuSign audit pages are never party signatures; callers add their own page phrases.
-    excluded_re = re.compile(rf"\b({'|'.join(map(re.escape, ('final audit report', *exclude_pages)))})\b", re.IGNORECASE)
+    audit_re, excluded_re = _phrase_re(("final audit report",)), _phrase_re(("final audit report", *exclude_pages))
+    form_res = [(label, _phrase_re(phrases)) for label, phrases in (forms or {}).items() if phrases]
     by_page = {}
     for ann in annotations:
         kind = "signature" if ann["type"] == "signature" else _classify_key(ann["key"])
@@ -51,10 +56,13 @@ def cluster_signature_blocks(annotations, line_index, exclude_pages=()):
     blocks = []
     for page in sorted(by_page):
         # Whole page, since the LOD/audit header usually sits far above its signature block.
-        excluded = bool(excluded_re.search(" ".join(e["text"] for e in line_index.values() if e["page"] == page)))
+        text = " ".join(e["text"] for e in line_index.values() if e["page"] == page)
+        # A form page (e.g. an attached SoundExchange LOD) keeps its blocks, labelled, over a matching exclusion.
+        form = None if audit_re.search(text) else next((label for label, rx in form_res if rx.search(text)), None)
+        excluded = not form and bool(excluded_re.search(text))
         for band in _chain_cluster(by_page[page], "top", _Y_GAP):
             for column in _chain_cluster(band, "left", _X_GAP):
-                block = _build_block(column, excluded)
+                block = _build_block(column, excluded, form)
                 if block:
                     blocks.append(block)
     return blocks
